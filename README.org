@@ -4,7 +4,7 @@
 #+language: en
 #+options: toc:nil
 
-[[https://jointhefreeworld.org/ggg/dist/emacs-lisp.svg]] [[https://jointhefreeworld.org/ggg/dist/maak.svg]] [[https://jointhefreeworld.org/ggg/dist/license-mit.svg]]
+[[./badges/emacs-lisp.svg]] [[./badges/maak.svg]] [[./badges/license-mit.svg]]
 
 #+attr_html: :width 160 :alt maak.el logo
 [[file:logo.svg]]
