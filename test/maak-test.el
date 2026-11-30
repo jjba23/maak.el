@@ -627,7 +627,8 @@ The second line, which the completion list has no room for.\"
          (tasks (maak-get-tasks file)))
     (should (equal (mapcar #'car tasks)
                    '("default" "test" "byte-compile" "ci" "agents"
-                     "container-build" "container-run" "package-docker")))
+                     "container-build" "container-run" "package-docker"
+                     "version" "version-check" "sync-version" "release")))
     (dolist (name '("container-build" "container-run" "package-docker"))
       (should (equal (maak-test-arguments (assoc name tasks)) nil)))
     (should (equal (maak-test-arguments (assoc "default" tasks)) nil))
