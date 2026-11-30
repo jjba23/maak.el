@@ -104,3 +104,9 @@ Versioning]].
 *** Version
 
 - Bumped the version to 0.9.4.
+* 0.10.7 (2026-11-30)
+
+** Changed
+
+- The release logic is one ritual, the same in every project: `maak release' writes the copies, the notes, the commit, the tag, the push and the release on the forge.
+

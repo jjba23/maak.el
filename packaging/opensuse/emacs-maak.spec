@@ -50,6 +50,8 @@ emacs -Q --batch -L . -L test -l test/maak-test.el -f ert-run-tests-batch-and-ex
 %{_datadir}/emacs/site-lisp/maak.elc
 
 %changelog
+* Mon Nov 30 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.10.7
+- The release logic is one ritual, the same in every project: `maak release' writes the copies, the notes, the commit, the tag, the push and the release on the forge.
 * Mon Nov 09 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.9.4-0
 - Relicense to MIT, code and documentation alike.
 - Point the metadata at the project's GitHub home.
