@@ -10,6 +10,37 @@ removals.
 This project adheres loosely to [[https://semver.org/spec/v2.0.0.html][Semantic
 Versioning]].
 
+* 0.11.0 (2026-12-07)
+
+** Added
+
+- ~maak-tasks~ reads a YAML, TOML or JSON task file through the installed
+  ~maak~ and its ~--list --json~ description, so those formats appear in the
+  completion list and the inspection commands.  ~maak-use-maak-listing~ asks
+  maak for a Scheme file too, which also sees the tasks the loaded module
+  defines.
+- ~maak-find-file~ looks for every file maak reads, in maak's order:
+  ~maak.scm~, ~maak.yaml~, ~maak.yml~, ~maak.toml~ and ~maak.json~.
+- ~task-metadata!~ is understood either way: ~#:depends~ and ~#:example~ are
+  shown by ~maak-describe-task~, and ~#:hidden? #t~ keeps a task out of the
+  list.
+- ~maak-describe-task~ shows the tasks it needs first and the example
+  invocation it declares, beside the command line and the argument table.
+
+** Changed
+
+- A task entry carries two more elements, ~DEPENDS~ and ~EXAMPLE~, and a task
+  declared ~#:hidden? #t~ is left out of ~maak-get-tasks~, exactly as maak
+  leaves it out of a listing.  The first four elements are unchanged.
+- A Scheme Maak file is read in Emacs Lisp and never evaluated, so completion
+  cannot run the project's top-level code; ~maak-use-maak-listing~ is the
+  opt-in that asks maak to load it instead.
+
+** Version
+
+- Bumped the version to 0.11.0: new file formats and metadata, and no change to
+  how a task runs.
+
 * 0.10.7 (2026-11-30)
 
 ** Changed

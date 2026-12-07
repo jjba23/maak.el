@@ -22,6 +22,12 @@
 ;; file the way maak does, so the completion menu shows the tasks a run could
 ;; name, with the arguments they take.
 ;;
+;; The file maak reads is `maak.scm', or a task file in YAML, TOML or JSON.
+;; A task file is read through `maak --list --json', because Emacs has no
+;; reader for it.  A Scheme file is read in Emacs Lisp, and never evaluated,
+;; so completion cannot run the project's top-level code; set
+;; `maak-use-maak-listing' to ask maak for it as well.
+;;
 ;; The argument lists are Guile lambda lists, and every form Guile accepts is
 ;; understood:
 ;;
@@ -40,14 +46,17 @@
 ;; string.  Leaving an optional argument out also leaves out every argument
 ;; after it, because maak binds positional words in order.
 ;;
-;; `maak-get-tasks' returns one entry per task, shaped as
+;; `maak-tasks' returns one entry per task, shaped as
 ;;
-;;   (TASK-NAME DOCSTRING ARGUMENTS)
+;;   (TASK-NAME DOCSTRING ARGUMENTS POSITION DEPENDS EXAMPLE)
 ;;
 ;; where each element of ARGUMENTS is a plist with `:name', `:kind' (one of
 ;; `required', `optional', `key' or `rest'), and, for an argument that has one,
 ;; `:default' (the default expression as it is written in the file) plus
-;; `:default-p'.  A keyword argument also has `:keyword'.
+;; `:default-p'.  A keyword argument also has `:keyword'.  DEPENDS and EXAMPLE
+;; are what a `task-metadata!' form declares, or nil, and a task that declares
+;; `#:hidden? #t' is not in the list at all.  `maak-get-tasks' is the same
+;; entry shape from the Emacs reader alone.
 
 ;;; Code:
 
@@ -81,6 +90,17 @@
 (defcustom maak-executable "maak"
   "Name of, or path to, the maak executable."
   :type 'string
+  :group 'maak)
+
+(defcustom maak-use-maak-listing nil
+  "Whether to ask maak for the task list of a Scheme Maak file.
+
+A task file in YAML, TOML or JSON is always read through maak, because Emacs
+has no reader for those formats.  For a Scheme file the Emacs reader is the
+default: it reads the file without evaluating it, so completion cannot run the
+project's top-level code.  Set this to t to prefer `maak --list --json', which
+also sees the tasks the loaded module defines -- and runs that top-level code."
+  :type 'boolean
   :group 'maak)
 
 ;;; Reading Scheme
@@ -274,6 +294,50 @@ definition."
               (car (read-from-string raw))
             (error nil)))))))
 
+(defun maak--metadata-value (item)
+  "Return the value of the metadata ITEM as a Lisp value.
+
+The literal spellings `task-metadata!' documents are read: a quoted list of
+names, `#t', `#f' and a string literal.  Anything else is returned as the
+source text, so a value this reader cannot follow does not disappear."
+  (let* ((start (car item))
+         (end (cdr item))
+         (text (maak--item-text item)))
+    (cond
+     ((null text) nil)
+     ((string-prefix-p "'(" text)
+      (delq nil
+            (mapcar #'maak--item-text
+                    (maak--list-items (1+ start) end))))
+     ((string= text "#t") t)
+     ((string= text "#f") nil)
+     ((string-prefix-p "\"" text)
+      (condition-case nil
+          (car (read-from-string text))
+        (error text)))
+     (t text))))
+
+(defun maak--parse-metadata (start end)
+  "Return (NAME . ALIST) for the task-metadata! form at START..END, or nil.
+
+The alist holds `depends' as a list of names, `hidden?', and `example', in the
+vocabulary maak reads.  A key this reader does not know is kept as the symbol
+its spelling makes, so a later one can be read without an edit here."
+  (let* ((items (maak--list-items start end))
+         (head (maak--item-text (car items))))
+    (when (and head (string= head "task-metadata!"))
+      (let ((name (maak--item-text (nth 1 items)))
+            (rest (nthcdr 2 items))
+            (plist nil))
+        (while (and rest (nth 1 rest))
+          (let ((key (maak--item-text (car rest))))
+            (when (and key (string-prefix-p "#:" key))
+              (push (cons (intern (substring key 2))
+                          (maak--metadata-value (nth 1 rest)))
+                    plist)))
+          (setq rest (nthcdr 2 rest)))
+        (and name (cons name plist))))))
+
 (defun maak--parse-definition (start end)
   "Return (NAME DOCSTRING ARGUMENTS START) for the definition at START..END.
 
@@ -357,38 +421,212 @@ scanner its comments and strings."
                   (maak--exports-of-item
                    (maak--export-clause (cdr items))))))))))
 
-(defun maak-find-file ()
-  "Find the maak.scm file in the current directory or its parents."
-  (let ((dir (locate-dominating-file default-directory "maak.scm")))
+(defconst maak--file-names
+  '("maak.scm" "maak.yaml" "maak.yml" "maak.toml" "maak.json")
+  "The task files maak reads, in the order it looks for them.")
+
+(defun maak--file-in (directory)
+  "Return the task file DIRECTORY holds, or nil."
+  (seq-find (lambda (name)
+              (file-exists-p (expand-file-name name directory)))
+            maak--file-names))
+
+(defun maak-find-file (&optional directory)
+  "Find the nearest task file in DIRECTORY or its parents.
+
+A task file is one of `maak--file-names', and a directory that holds more than
+one answers with the first in that order, exactly as maak does.  DIRECTORY
+defaults to `default-directory'."
+  (let* ((start (file-name-as-directory (or directory default-directory)))
+         (dir (locate-dominating-file
+               start
+               (lambda (candidate)
+                 (and (file-directory-p candidate)
+                      (maak--file-in candidate))))))
     (when dir
-      (expand-file-name "maak.scm" dir))))
+      (expand-file-name (maak--file-in dir) dir))))
 
 (defun maak-get-tasks (file)
   "Extract task names, arguments, docstrings and positions from the FILE.
 
-Returns a list of (TASK-NAME DOCSTRING ARGUMENTS POSITION), respecting the
-`#:export' visibility rules.  Only top-level procedure definitions are tasks:
-a helper defined inside a task body belongs to that body, and a value
-definition is not a procedure at all.  When a name is defined more than once,
-the last definition is the one maak binds.  POSITION is where the definition
-starts in FILE, which is what `maak-goto-task' visits."
+Returns a list of (TASK-NAME DOCSTRING ARGUMENTS POSITION DEPENDS EXAMPLE),
+respecting the `#:export' visibility rules and leaving out a task that
+declares `#:hidden? #t'.  Only top-level procedure definitions are tasks: a
+helper defined inside a task body belongs to that body, and a value definition
+is not a procedure at all.  When a name is defined more than once, the last
+definition is the one maak binds.  POSITION is where the definition starts in
+FILE, which is what `maak-goto-task' visits.  DEPENDS and EXAMPLE are what a
+`task-metadata!' form declares for the task, or nil."
   (with-temp-buffer
     (insert-file-contents file)
     (maak--scheme-mode)
-    (let ((exports (maak-get-exports))
-          (tasks nil))
-      (dolist (bounds (maak--top-level-forms))
+    (let* ((exports (maak-get-exports))
+           (forms (maak--top-level-forms))
+           (metadata (delq nil
+                           (mapcar (lambda (bounds)
+                                     (maak--parse-metadata (car bounds)
+                                                           (cdr bounds)))
+                                   forms)))
+           (tasks nil))
+      (dolist (bounds forms)
         (let ((task (maak--parse-definition (car bounds) (cdr bounds))))
           (when task
-            (push task tasks))))
+            (let* ((declared (cdr (assoc (car task) metadata)))
+                   (depends (alist-get 'depends declared))
+                   (example (alist-get 'example declared)))
+              ;; Only the literal spellings are a dependency list or an example
+              ;; a reader can follow; a computed value is maak's to know.
+              (push (append task
+                            (list (and (listp depends) depends)
+                                  (and (stringp example) example)))
+                    tasks)))))
       (setq tasks (nreverse tasks))
       ;; `seq-uniq' keeps the first of equal elements, so read backwards to
       ;; keep the last definition of a name, then put the file order back.
       (setq tasks (reverse (seq-uniq (reverse tasks)
                                      (lambda (a b) (equal (car a) (car b))))))
+      (setq tasks (seq-remove
+                   (lambda (task)
+                     (alist-get 'hidden? (cdr (assoc (car task) metadata))))
+                   tasks))
       (if exports
           (seq-filter (lambda (task) (member (car task) exports)) tasks)
         tasks))))
+
+;;; Asking maak
+;;
+;; `--list --json' is the listing an editor reads: the same rules as the
+;; reader below, plus the file formats maak knows.  It is the only answer for
+;; a YAML, TOML or JSON task file, and an opt-in answer for a Scheme file,
+;; because running it loads that file and runs its top-level code.  Without it
+;; the reader below answers, which is what a machine without maak uses too.
+
+(defun maak--json-ref (object key)
+  "Return KEY's value in OBJECT, a JSON object parsed into an alist.
+
+`json-parse-string' turns an object's keys into symbols, so KEY is a string
+and the lookup is made on the symbol it spells."
+  (cdr (assq (intern key) object)))
+
+(defun maak--maak-listing (file)
+  "Return maak's JSON listing of FILE as parsed data, or nil.
+
+Nil means the caller should read FILE itself: a maak that is missing, too old
+to know `--json', or unhappy with the file is not an error here, because a
+file being edited is allowed to be unreadable."
+  (when (and (executable-find maak-executable)
+             (file-readable-p file))
+    (condition-case nil
+        (with-temp-buffer
+          (let ((default-directory
+                 (file-name-directory (expand-file-name file))))
+            (when (equal 0 (call-process maak-executable nil t nil
+                                         "--list" "--json" "--no-banner"
+                                         "-f" (expand-file-name file)))
+              ;; The listing is one line, printed last.  A Scheme file may
+              ;; print at the top level while it loads, so only that last line
+              ;; is the JSON.
+              (let ((listing (json-parse-string
+                              (car (last (split-string (buffer-string)
+                                                       "\n" t)))
+                              :object-type 'alist
+                              :array-type 'list
+                              :null-object nil
+                              :false-object nil)))
+                (and (equal 1 (maak--json-ref listing "version"))
+                     listing)))))
+      (error nil))))
+
+(defun maak--line-positions (file lines)
+  "Return a hash table of where each of LINES starts in FILE.
+
+The value is the position of the first non-blank character on the line, which
+is the `(' of a definition written at the top level."
+  (let ((wanted (delq nil (delete-dups (copy-sequence lines))))
+        (positions (make-hash-table)))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (goto-char (point-min))
+      (let ((number 1))
+        (while (not (eobp))
+          (when (memq number wanted)
+            (puthash number
+                     (save-excursion
+                       (skip-chars-forward " \t")
+                       (point))
+                     positions))
+          (forward-line 1)
+          (setq number (1+ number)))))
+    positions))
+
+(defun maak--argument-from-json (argument)
+  "Return the argument plist for ARGUMENT, an entry of maak's JSON listing."
+  (let ((kind (maak--json-ref argument "kind"))
+        (keyword (maak--json-ref argument "keyword"))
+        (has-default (maak--json-ref argument "hasDefault")))
+    (list :name (maak--json-ref argument "name")
+          :kind (and kind (intern kind))
+          :keyword (and keyword
+                        (not (string-empty-p keyword))
+                        keyword)
+          :default (and has-default (maak--json-ref argument "default"))
+          :default-p (and has-default t))))
+
+(defun maak--task-from-json (task positions)
+  "Return the task entry for TASK, an entry of maak's JSON listing.
+
+POSITIONS maps the line a task starts on to its position in the file."
+  (let* ((line (maak--json-ref task "line"))
+         (depends (maak--json-ref task "depends"))
+         (example (maak--json-ref task "example")))
+    (list (maak--json-ref task "name")
+          (or (maak--json-ref task "doc") "")
+          (mapcar #'maak--argument-from-json
+                  (maak--json-ref task "arguments"))
+          (and (integerp line)
+               (> line 0)
+               (gethash line positions))
+          (and (listp depends) depends)
+          (and example
+               (stringp example)
+               (not (string-empty-p example))
+               example))))
+
+(defun maak--tasks-from-listing (file listing)
+  "Return the task entries in LISTING, maak's JSON description of FILE."
+  (let* ((tasks (maak--json-ref listing "tasks"))
+         (positions (maak--line-positions
+                     file
+                     (mapcar (lambda (task)
+                               (maak--json-ref task "line"))
+                             tasks))))
+    (mapcar (lambda (task)
+              (maak--task-from-json task positions))
+            tasks)))
+
+(defun maak--task-file-p (file)
+  "Return non-nil when FILE is a YAML, TOML or JSON task file."
+  (not (string-equal (downcase (or (file-name-extension file) "")) "scm")))
+
+(defun maak-tasks (file)
+  "Return the tasks FILE defines, asking maak first when it is available.
+
+An entry is (TASK-NAME DOCSTRING ARGUMENTS POSITION DEPENDS EXAMPLE), the same
+shape `maak-get-tasks' returns.  A task file in YAML, TOML or JSON is read by
+`maak --list --json', because Emacs has no reader for those formats.  A Scheme
+file is read by `maak-get-tasks' unless `maak-use-maak-listing' is non-nil, so
+completion cannot run the project's top-level code by default.  When maak
+fails, FILE is read in Emacs Lisp and only a Scheme file can be understood."
+  (let ((listing (and (or maak-use-maak-listing
+                          (maak--task-file-p file))
+                      (maak--maak-listing file))))
+    (if listing
+        ;; A listing this package cannot read is the same answer as a maak that
+        ;; could not write one: the Emacs reader gets the file.
+        (condition-case nil
+            (maak--tasks-from-listing file listing)
+          (error (maak-get-tasks file)))
+      (maak-get-tasks file))))
 
 (defun maak-argument-display (argument)
   "Return the command-line spelling of ARGUMENT.
@@ -433,14 +671,17 @@ after `=' because it is what the task sees when the argument is left out."
                   (t "left out when the answer is blank")))))
 
 (defun maak-task-description (task)
-  "Return a plain-text description of TASK, an entry from `maak-get-tasks'.
+  "Return a plain-text description of TASK, an entry from `maak-tasks'.
 
 The name comes first, then the whole docstring, then the command line the task
-would run as and one line per argument.  The completion list has room for the
-first line of a docstring beside the signature; this is where the rest goes."
+would run as, what it needs first, an example invocation and one line per
+argument.  The completion list has room for the first line of a docstring
+beside the signature; this is where the rest goes."
   (let* ((name (nth 0 task))
          (doc (nth 1 task))
          (arguments (nth 2 task))
+         (depends (nth 4 task))
+         (example (nth 5 task))
          (command (string-trim (concat maak-executable " " name " "
                                        (maak-task-signature arguments)))))
     (concat
@@ -452,6 +693,10 @@ first line of a docstring beside the signature; this is where the rest goes."
                           "\n")
                "\n"))
      "\nCommand: " command "\n"
+     (when depends
+       (concat "Depends: " (string-join depends ", ") "\n"))
+     (when example
+       (concat "Example: " example "\n"))
      "\nArguments:"
      (if (null arguments)
          " none\n"
@@ -563,15 +808,15 @@ no way to supply it at all."
     (nreverse values)))
 
 (defun maak-read-task-entry (&optional prompt)
-  "Read a task from the nearest maak.scm and return its `maak-get-tasks' entry.
+  "Read a task from the nearest task file and return its `maak-tasks' entry.
 
 PROMPT defaults to \"maak task: \".  The completion list is annotated the way
 `maak-run-task' annotates it, so the name, the arguments and the first line of
 the docstring are what you choose from."
   (let ((file (maak-find-file)))
     (unless file
-      (user-error "No maak.scm found in this directory or its parents"))
-    (let ((tasks (maak-get-tasks file)))
+      (user-error "No Maak file found in this directory or its parents"))
+    (let ((tasks (maak-tasks file)))
       (unless tasks
         (user-error "No runnable tasks found in %s" file))
       (setq tasks (sort (copy-sequence tasks)
@@ -591,11 +836,12 @@ Returns a list of the format: (task-name (arg-value1 arg-value2 ...))"
 
 ;;;###autoload
 (defun maak-describe-task (task)
-  "Describe TASK, an entry from `maak-get-tasks', in a help buffer.
+  "Describe TASK, an entry from `maak-tasks', in a help buffer.
 
 The description holds the name, the whole docstring, the command line the task
-would run as and one line per argument.  Returns the buffer, so a caller -- or
-a test -- can read what was shown."
+would run as, what it needs first, an example invocation and one line per
+argument.  Returns the buffer, so a caller -- or a test -- can read what was
+shown."
   (interactive (list (maak-read-task-entry "Describe maak task: ")))
   (let ((buffer (get-buffer-create (format "*maak task: %s*" (car task)))))
     (with-current-buffer buffer
@@ -609,17 +855,18 @@ a test -- can read what was shown."
 
 ;;;###autoload
 (defun maak-goto-task (task)
-  "Visit the definition of TASK, an entry from `maak-get-tasks'.
+  "Visit the definition of TASK, an entry from `maak-tasks'.
 
 The Maak file opens at the definition, and the previous position goes on the
-xref marker stack, so `xref-go-back' returns to it."
+xref marker stack, so `xref-go-back' returns to it.  Only a Scheme definition
+has a position; a task from a YAML, TOML or JSON task file has none."
   (interactive (list (maak-read-task-entry "Go to maak task: ")))
   (let ((file (maak-find-file))
         (position (nth 3 task)))
     (unless file
-      (user-error "No maak.scm found in this directory or its parents"))
+      (user-error "No Maak file found in this directory or its parents"))
     (unless position
-      (user-error "%s carries no position; read the file with `maak-get-tasks'"
+      (user-error "%s has no source position; only a Scheme task file records one"
                   (nth 0 task)))
     (xref-push-marker-stack)
     (find-file file)
@@ -647,15 +894,15 @@ it."
 
 ;;;###autoload
 (defun maak-run-task (task arguments)
-  "Run TASK with ARGUMENTS from the nearest maak.scm.
+  "Run TASK with ARGUMENTS from the nearest task file.
 
 TASK is the name of a task and ARGUMENTS the list of words to pass to it.
-The command runs in the directory that holds the maak.scm, so a task sees the
+The command runs in the directory that holds the task file, so a task sees the
 project it belongs to."
   (interactive (maak-read-task))
   (let ((file (maak-find-file)))
     (unless file
-      (user-error "No maak.scm found in this directory or its parents"))
+      (user-error "No Maak file found in this directory or its parents"))
     (unless (executable-find maak-executable)
       (user-error "Cannot find the maak executable (%s); install maak or set `maak-executable'"
                   maak-executable))

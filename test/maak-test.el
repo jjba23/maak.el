@@ -255,6 +255,41 @@ message short enough to read."
     (should (= (length named) 1))
     (should (equal (nth 1 (car named)) "The last definition wins."))))
 
+(ert-deftest maak-test-task-metadata ()
+  "A task-metadata! form carries what a task needs and how it is invoked."
+  (maak-test-with-project
+      "(define-module (maak)
+  #:export (build deploy secret))
+
+(define (build) \"Build it.\" #t)
+(define (deploy host) \"Deploy HOST.\" host)
+(define (secret) \"Hidden.\" #t)
+
+(task-metadata! build #:depends '(fmt) #:example \"maak build\")
+(task-metadata! deploy #:depends '(build test))
+(task-metadata! secret #:hidden? #t)"
+    (let* ((tasks (maak-get-tasks maak-test-project-file))
+           (build (assoc "build" tasks))
+           (deploy (assoc "deploy" tasks)))
+      (should (equal (mapcar #'car tasks) '("build" "deploy")))
+      (should (equal (nth 4 build) '("fmt")))
+      (should (equal (nth 5 build) "maak build"))
+      (should (equal (nth 4 deploy) '("build" "test")))
+      (should-not (nth 5 deploy)))))
+
+(ert-deftest maak-test-metadata-the-reader-cannot-follow ()
+  "A metadata value that is not a literal is left out, as maak leaves it out."
+  (maak-test-with-project
+      "(define-module (maak)
+  #:export (deploy))
+
+(define (deploy host) \"Deploy HOST.\" host)
+(task-metadata! deploy #:depends (computed-at-run-time) #:example #t)"
+    (let ((task (assoc "deploy" (maak-get-tasks maak-test-project-file))))
+      (should-not (nth 4 task))
+      (should-not (nth 5 task))
+      (should (stringp (maak-task-description task))))))
+
 (ert-deftest maak-test-exports-from-module ()
   "The export list is read from the module form, past comments and other keys."
   (maak-test-with-scheme-buffer
@@ -524,6 +559,25 @@ message short enough to read."
             (should (equal (maak-find-file) file))))
       (delete-directory root t))))
 
+(ert-deftest maak-test-find-file-takes-every-maak-file-name ()
+  "The task file is found whichever format maak reads, in maak's order."
+  (let* ((root (file-name-as-directory (make-temp-file "maak-test-files-" t)))
+         (sub (expand-file-name "a/b" root))
+         (names '("maak.json" "maak.toml" "maak.yml" "maak.yaml" "maak.scm")))
+    (unwind-protect
+        (progn
+          (make-directory sub t)
+          (dolist (name names)
+            (with-temp-file (expand-file-name name root)
+              (insert "")))
+          (let ((default-directory (file-name-as-directory sub)))
+            (dolist (name (reverse names))
+              (should (equal (maak-find-file)
+                             (expand-file-name name root)))
+              (delete-file (expand-file-name name root)))
+            (should-not (maak-find-file))))
+      (delete-directory root t))))
+
 ;;; Inspecting and visiting a task
 
 (ert-deftest maak-test-tasks-carry-their-definition ()
@@ -577,6 +631,21 @@ The second line, which the completion list has no room for.\"
       (should (string-match-p "Deploy TARGET." text))
       (should (string-match-p "The second line" text)))))
 
+(ert-deftest maak-test-description-shows-what-a-task-needs ()
+  "The description names the tasks a task needs first and an example call."
+  (let ((text (maak-task-description
+               (list "deploy" "Deploy." nil nil
+                     '("build" "test") "maak deploy prod"))))
+    (should (string-match-p "Depends: build, test" text))
+    (should (string-match-p "Example: maak deploy prod" text))))
+
+(ert-deftest maak-test-description-of-a-task-without-metadata ()
+  "A task that declares no metadata shows neither line."
+  (let ((text (maak-task-description
+               (list "build" "Build." nil nil nil nil))))
+    (should-not (string-match-p "Depends:" text))
+    (should-not (string-match-p "Example:" text))))
+
 (ert-deftest maak-test-describe-task-fills-a-buffer ()
   "`maak-describe-task' returns the buffer that holds the description."
   (maak-test-with-project
@@ -618,6 +687,101 @@ The second line, which the completion list has no room for.\"
       (let ((error (should-error (maak-run-task "build" nil) :type 'user-error)))
         (should (string-match-p "maak-executable"
                                 (error-message-string error)))))))
+
+;;; Asking maak for the task list
+;;
+;; When maak is installed its own listing is the first answer: it knows every
+;; file format and the metadata a task declares.  The Emacs reader is the
+;; fallback, so these tests are skipped on a machine that has no maak.
+
+(ert-deftest maak-test-tasks-ask-maak-first ()
+  "The maak executable's JSON listing is used when it is asked for."
+  (skip-unless (executable-find maak-executable))
+  (maak-test-with-project
+      "(define-module (maak)
+  #:use-module (maak maak)
+  #:export (build deploy secret))
+
+(define (build) \"Build it.\" #t)
+(define (deploy host) \"Deploy HOST.\" host)
+(define (secret) \"Hidden.\" #t)
+
+(task-metadata! deploy #:depends '(build test)
+                #:example \"maak deploy prod.example.com\")
+(task-metadata! secret #:hidden? #t)"
+    (let* ((maak-use-maak-listing t)
+           (tasks (maak-tasks maak-test-project-file))
+           (deploy (assoc "deploy" tasks)))
+      (should (equal (mapcar #'car tasks) '("build" "deploy")))
+      (should (equal (nth 4 deploy) '("build" "test")))
+      (should (equal (nth 5 deploy) "maak deploy prod.example.com"))
+      (should (equal (maak-test-arguments deploy)
+                     '(("host" required nil nil nil))))
+      (with-temp-buffer
+        (insert-file-contents maak-test-project-file)
+        (goto-char (nth 3 deploy))
+        (should (looking-at-p "(define (deploy"))))))
+
+(ert-deftest maak-test-scheme-tasks-do-not-run-the-file ()
+  "A Scheme file is read, not loaded, when the maak listing is not asked for."
+  (maak-test-with-project
+      "(define-module (maak) #:export (build))
+
+(define (build) \"Build it.\" #t)"
+    (cl-letf (((symbol-function 'call-process)
+               (lambda (&rest _) (error "maak was run"))))
+      (should (equal (mapcar #'car (maak-tasks maak-test-project-file))
+                     '("build"))))))
+
+(ert-deftest maak-test-tasks-fall-back-to-the-reader ()
+  "Without the maak executable, the Maak file is read in Emacs Lisp."
+  (maak-test-with-project
+      "(define-module (maak) #:export (build))
+
+(define (build) \"Build it.\" #t)"
+    (let ((maak-use-maak-listing t)
+          (maak-executable "maak-that-is-not-installed"))
+      (should (equal (mapcar #'car (maak-tasks maak-test-project-file))
+                     '("build"))))))
+
+(ert-deftest maak-test-tasks-from-a-task-file ()
+  "A YAML task file is read through maak's listing, which has no source line."
+  (skip-unless (executable-find maak-executable))
+  (let* ((directory (file-name-as-directory
+                     (make-temp-file "maak-test-task-file-" t)))
+         (file (expand-file-name "maak.yaml" directory)))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "version: 1
+tasks:
+  build:
+    doc: Build the project.
+    command: \"true\"
+  clean:
+    doc: Remove the build artefacts.
+    command: \"true\"
+    hidden: true
+"))
+          (let ((tasks (maak-tasks file)))
+            (should (equal (mapcar #'car tasks) '("build")))
+            (should-not (nth 3 (car tasks)))))
+      (delete-directory directory t))))
+
+(ert-deftest maak-test-json-listing-parity ()
+  "maak's JSON listing and the Emacs reader agree on the grammar fixture."
+  (skip-unless (executable-find maak-executable))
+  (let* ((file (maak-test-fixture "grammar.scm"))
+         (maak-use-maak-listing t)
+         (listed (maak-tasks file))
+         (parsed (maak-get-tasks file)))
+    (should (equal (mapcar #'car listed) (mapcar #'car parsed)))
+    (dolist (task parsed)
+      (let ((other (assoc (car task) listed)))
+        (should other)
+        (should (equal (nth 1 other) (nth 1 task)))
+        (should (equal (maak-test-arguments other)
+                       (maak-test-arguments task)))))))
 
 ;;; This project's own Maak file
 

@@ -51,10 +51,12 @@ Without maak, the suite is one Emacs run:
 emacs -Q --batch -L . -l test/maak-test.el -f ert-run-tests-batch-and-exit
 #+end_src
 
-The tests are about the two halves of the package: reading a Maak file the way
+The tests are about the two halves of the package: reading a task file the way
 maak reads it, and turning what was read into a command.  They need no network
-and no Guile; when Guile or maak happen to be installed, two more tests compare
-~maak.el~'s reading with the reference implementation instead of skipping.
+and no Guile; when Guile or maak happen to be installed, more tests compare
+~maak.el~'s reading with the reference implementation instead of skipping — the
+arity of each task, the plain listing, and the ~--list --json~ entries the
+package prefers.
 
 ** The fixtures
 :PROPERTIES:
@@ -81,13 +83,22 @@ does not curate its own surface.
 The commands are a thin layer over a handful of functions, and they are what to
 reach for from your own Lisp:
 
-- ~maak-find-file~ returns the nearest ~maak.scm~ above ~default-directory~, or
-  nil.
-- ~maak-get-tasks~ takes a file and returns one ~(TASK-NAME DOCSTRING ARGUMENTS
-  POSITION)~ entry per task.  ~POSITION~ is where the definition starts, which is
-  what ~maak-goto-task~ visits.
+- ~maak-find-file~ returns the nearest task file above ~default-directory~, or
+  nil.  The candidates are ~maak.scm~, ~maak.yaml~, ~maak.yml~, ~maak.toml~ and
+  ~maak.json~, in that order, as in maak.
+- ~maak-tasks~ takes a file and returns one ~(TASK-NAME DOCSTRING ARGUMENTS
+  POSITION DEPENDS EXAMPLE)~ entry per task.  A YAML, TOML or JSON task file is
+  read through ~maak --list --json~, the only reader for those formats here.  A
+  Scheme file is read by ~maak-get-tasks~ and never evaluated, unless
+  ~maak-use-maak-listing~ asks maak to load it.
+- ~maak-get-tasks~ takes a file and returns the same entry shape from the Emacs
+  reader alone, without running maak.  ~POSITION~ is where the definition
+  starts, which is what ~maak-goto-task~ visits; ~DEPENDS~ and ~EXAMPLE~ are
+  what a ~task-metadata!~ form declares, or nil.  A task declared
+  ~#:hidden? #t~ is not in the list.
 - ~maak-task-description~ returns the text ~maak-describe-task~ shows, so a
-  docstring and an argument list can be rendered without a buffer.
+  docstring, a dependency list and an argument list can be rendered without a
+  buffer.
 - ~maak-command~ returns the command line a task would run as, quoted.
 - ~maak-read-task-entry~ is the completion list on its own, for a command of
   yours that wants to act on a task rather than run it.
@@ -99,7 +110,7 @@ keyword argument also carries ~:keyword~.
 #+begin_src emacs-lisp
 (mapcar (lambda (task)
           (list (nth 0 task) (length (nth 2 task))))
-        (maak-get-tasks (maak-find-file)))
+        (maak-tasks (maak-find-file)))
 #+end_src
 
 ** Continuous integration

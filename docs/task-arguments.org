@@ -13,6 +13,10 @@ reads that list the way Guile and maak do, so the prompts and the command line
 agree with what the task will actually receive — including the parts of a lambda
 list a build tool's own syntax would have to leave out.
 
+Only a Scheme Maak file has lambda lists.  A task file in YAML, TOML or JSON
+describes a name and the commands it runs, and maak gives it no arguments, so
+there is nothing to prompt for; the rest of this page is about ~maak.scm~.
+
 ** Contents
 :PROPERTIES:
 :CUSTOM_ID: contents

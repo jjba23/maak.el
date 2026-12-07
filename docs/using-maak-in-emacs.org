@@ -37,7 +37,7 @@ two commands beside it.
 M-x maak-run-task
 #+end_src
 
-1. Emacs searches upwards from your current buffer to find a ~maak.scm~.
+1. Emacs searches upwards from your current buffer to find the nearest task file.
 2. A completion menu lists every exported task from that file.
 3. If the task you select defines parameters (e.g. ~(define (deploy server env)
    ...)~), the minibuffer prompts you for them in order.
@@ -49,9 +49,11 @@ M-x maak-run-task
 :END:
 
 The search walks up from ~default-directory~ to the filesystem root and takes the
-first ~maak.scm~ it meets, so a task run from a file deep inside a project still
-finds the project's own Maak file.  When no file is there at all, the command
-says so instead of running ~maak~ in a directory that has no tasks.
+first task file it meets, so a task run from a file deep inside a project still
+finds the project's own Maak file.  The candidates are maak's own, in maak's
+order: ~maak.scm~, ~maak.yaml~, ~maak.yml~, ~maak.toml~ and ~maak.json~.  When
+no file is there at all, the command says so instead of running ~maak~ in a
+directory that has no tasks.
 
 ** What the completion shows
 :PROPERTIES:
@@ -62,7 +64,7 @@ A Maak file is a Guile module, and an ~#:export~ list decides which procedures
 are tasks.  ~maak.el~ reads that list and the definitions under it, so the menu
 holds the tasks a run could actually name — with no exports, every top-level
 procedure is a task, exactly as in maak — and never a helper the file keeps to
-itself.
+itself.  A task that declares ~#:hidden? #t~ is left out of the menu too.
 
 Each entry shows the task's name, its arguments and its docstring, in aligned
 columns under the faces your theme already has.  The alignment is what
@@ -70,15 +72,22 @@ columns under the faces your theme already has.  The alignment is what
 ~maak-task-arguments-face~ and ~maak-task-documentation-face~; see
 [[file:customization.org][Customization]].
 
-The parsing is Emacs' own reader doing the work, not a Scheme parser written
+A task file in YAML, TOML or JSON is read through ~maak --list --json~, which
+is the only reader for those formats here.  A Scheme Maak file is read by the
+Emacs reader below, which never evaluates it: completion cannot run the
+project's top-level code.  Set ~maak-use-maak-listing~ to ask maak for a Scheme
+file too; that answer also sees the tasks the loaded module defines, and loads
+the file — running its top-level code — to find them.
+
+That reading is Emacs' own reader doing the work, not a Scheme parser written
 again: the Maak file is opened in a temporary buffer in ~scheme-mode~, syntax
 propertized so that a ~#;~ datum comment really is a comment, and then walked
 with ~forward-sexp~, ~forward-comment~ and friends.  That is why comments,
-strings, block comments, quoted forms, ~define~ and ~define*~ all come out right,
-and why an unbalanced file still yields the tasks read before the mistake instead
-of nothing at all.  Scheme and Emacs Lisp are mutually readable here, which is
-what lets an Emacs hold a conversation with a Guile project without spawning
-Guile for it.
+strings, block comments, quoted forms, ~define~ and ~define*~ all come out
+right, and why an unbalanced file still yields the tasks read before the
+mistake instead of nothing at all.  Scheme and Emacs Lisp are mutually readable
+here, which is what lets an Emacs hold a conversation with a Guile project
+without spawning Guile for it.
 
 ** Inspecting a task
 :PROPERTIES:
@@ -101,12 +110,17 @@ Arguments:
   env            optional  default: "staging"
 #+end_src
 
-Three things are worth more there than in the menu.  The whole docstring is
+A task that declares metadata gets two more lines: ~Depends:~ names the tasks it
+needs first, and ~Example:~ is the invocation the task's author wrote down.
+
+Four things are worth more there than in the menu.  The whole docstring is
 shown, not its first line.  Every argument is listed with its kind, so an
-argument that is never prompted for is visible as one.  And a keyword argument
-that maak cannot pass at all says so, instead of failing later inside Guile with
-~Missing keyword~: maak's command line only carries positional strings, so the
-default is all a keyword argument will ever get.
+argument that is never prompted for is visible as one.  The dependencies and
+the example are read from ~task-metadata!~, so a task that is never run alone
+says so before it runs.  And a keyword argument that maak cannot pass at all
+says so, instead of failing later inside Guile with ~Missing keyword~: maak's
+command line only carries positional strings, so the default is all a keyword
+argument will ever get.
 
 ** Jumping to the definition
 :PROPERTIES:
@@ -125,8 +139,10 @@ right — the two halves of "your build is Lisp" that an editor can actually
 deliver.
 
 That is what the recorded positions in [[file:development.org#the-lisp-api][the Lisp API]]
-are for: ~maak-get-tasks~ carries where each task is written, and these two
-commands are the ones that read it.
+are for: ~maak-tasks~ carries where each task is written, and these two
+commands are the ones that read it.  A task from a YAML, TOML or JSON task file
+has no definition to visit, so ~maak-goto-task~ says so rather than opening a
+line that means nothing.
 
 ** Prompting
 :PROPERTIES:
