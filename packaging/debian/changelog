@@ -1,3 +1,9 @@
+elpa-maak (0.11.0-1) unstable; urgency=medium
+
+  * Read every task file maak reads: a YAML, TOML or JSON task file through maak's own --list --json, and task-metadata! dependencies and examples either way; a task declared #:hidden? #t leaves the list. A Scheme file is still read without being evaluated, unless maak-use-maak-listing asks maak to load it.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Mon, 07 Dec 2026 07:50:07 +0100
+
 elpa-maak (0.10.7-1) unstable; urgency=medium
 
   * The release logic is one ritual, the same in every project: `maak release' writes the copies, the notes, the commit, the tag, the push and the release on the forge.
