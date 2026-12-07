@@ -16,22 +16,22 @@ depends=('emacs')
 makedepends=('emacs')
 checkdepends=('emacs')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-sha256sums=('220d468167b871376d2af3902ee99ba649141700fbe1c5d66d19c7b523bf8dcb')
+sha256sums=('a8482dbc359dd1a02316a71a7b3fe69f606634b83f9f275fa4c3322480a401eb')
 
 build() {
-  cd "$srcdir/maak.el"
+  cd "$srcdir/maak.el-$pkgver"
 
   emacs -Q --batch -f batch-byte-compile maak.el
 }
 
 check() {
-  cd "$srcdir/maak.el"
+  cd "$srcdir/maak.el-$pkgver"
 
   emacs -Q --batch -L . -L test -l test/maak-test.el -f ert-run-tests-batch-and-exit
 }
 
 package() {
-  cd "$srcdir/maak.el"
+  cd "$srcdir/maak.el-$pkgver"
 
   install -Dm644 maak.el "$pkgdir/usr/share/emacs/site-lisp/maak.el"
   install -Dm644 maak.elc "$pkgdir/usr/share/emacs/site-lisp/maak.elc"
