@@ -16,7 +16,7 @@
 #
 
 Name:           emacs-maak
-Version:        0.10.0
+Version:        0.10.7
 Release:        0
 Summary:        Maak integration for Emacs
 License:        MIT

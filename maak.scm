@@ -339,6 +339,7 @@ over general advice, and the narrowest rule here wins over the broadest.
 ;; there.  The first group of each pattern is the version.
 (define version-copies
   '(
+    ("packaging/arch/PKGBUILD" . "pkgver=([0-9]+\\.[0-9]+\\.[0-9]+)")
     ("packaging/opensuse/emacs-maak.spec" . "Version:[ \\t]+([0-9]+\\.[0-9]+\\.[0-9]+)")))
 
 ;; The file the release notes are kept in, the level its release headings are
