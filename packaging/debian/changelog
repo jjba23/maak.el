@@ -1,3 +1,9 @@
+elpa-maak (0.11.1-1) unstable; urgency=medium
+
+  * Refresh the Arch checksum from the published v0.11.0 archive.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Mon, 07 Dec 2026 17:42:18 +0100
+
 elpa-maak (0.11.0-1) unstable; urgency=medium
 
   * Read every task file maak reads: a YAML, TOML or JSON task file through maak's own --list --json, and task-metadata! dependencies and examples either way; a task declared #:hidden? #t leaves the list. A Scheme file is still read without being evaluated, unless maak-use-maak-listing asks maak to load it.

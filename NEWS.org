@@ -10,6 +10,12 @@ removals.
 This project adheres loosely to [[https://semver.org/spec/v2.0.0.html][Semantic
 Versioning]].
 
+* 0.11.1 (2026-12-07)
+
+** Changed
+
+- Refresh the Arch checksum from the published v0.11.0 archive.
+
 * 0.11.0 (2026-12-07)
 
 ** Added

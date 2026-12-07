@@ -16,7 +16,7 @@
 #
 
 Name:           emacs-maak
-Version:        0.11.0
+Version:        0.11.1
 Release:        0
 Summary:        Maak integration for Emacs
 License:        MIT
@@ -50,6 +50,8 @@ emacs -Q --batch -L . -L test -l test/maak-test.el -f ert-run-tests-batch-and-ex
 %{_datadir}/emacs/site-lisp/maak.elc
 
 %changelog
+* Mon Dec 07 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.11.1
+- Refresh the Arch checksum from the published v0.11.0 archive.
 * Mon Dec 07 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.11.0
 - Read every task file maak reads: a YAML, TOML or JSON task file through maak's own --list --json, and task-metadata! dependencies and examples either way; a task declared #:hidden? #t leaves the list. A Scheme file is still read without being evaluated, unless maak-use-maak-listing asks maak to load it.
 * Mon Nov 30 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.10.7
